@@ -1,0 +1,39 @@
+{
+  "geode": "6.1.0",
+  "gd": {
+    "win": "2.2091",
+    "android": "2.2091",
+    "mac": "2.2091",
+    "ios": "2.2091"
+  },
+  "id": "Kitek.fate",
+  "name": "Fate",
+  "version": "v1.0.0",
+  "developer": "Kitek",
+  "description": "Pink and purple mod menu with safe mode.",
+  "settings": {
+    "open-menu": {
+      "type": "keybind",
+      "name": "Open menu",
+      "default": "Tab"
+    }
+  },
+  "resources": {
+    "fonts": {
+      "rubik": {
+        "path": "resources/rubik.ttf",
+        "size": 40
+      },
+      "pixel": {
+        "path": "resources/pixel.ttf",
+        "size": 28
+      }
+    },
+    "files": [
+      "resources/fate-icon.png"
+    ]
+  },
+  "dependencies": {
+    "geode.node-ids": ">=v1.25.0"
+  }
+}
