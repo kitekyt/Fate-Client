@@ -51,8 +51,16 @@ static bool cheating() {
 }
 
 // ---------- Theme ----------
+struct Theme { ccColor3B top, bottom; };
+static constexpr Theme THEMES[] = {
+    {{255, 70, 160}, {120, 40, 190}}, {{255, 120, 200}, {200, 60, 220}},
+    {{160, 60, 255}, {50, 20, 120}}, {{235, 55, 105}, {110, 20, 70}},
+};
+static Theme theme() { return THEMES[Mod::get()->getSavedValue<int>("theme") % 4]; }
 static CCLayerGradient* gradient(CCSize size, GLubyte alpha) {
-    auto g = CCLayerGradient::create({255, 105, 180, alpha}, {110, 40, 190, alpha});
+    auto t = theme();
+    auto g = CCLayerGradient::create({t.top.r, t.top.g, t.top.b, alpha},
+                                     {t.bottom.r, t.bottom.g, t.bottom.b, alpha});
     g->setContentSize(size);
     return g;
 }
@@ -92,53 +100,85 @@ static CCNode* cat() {
 }
 
 // ---------- Menu ----------
-struct Hack { int tab; char const* key; char const* name; };
-static constexpr Hack HACKS[] = {
-    {0, "noclip", "Noclip"}, {0, "no-death-effect", "No Death Effect"},
-    {1, "icons", "Unlock Icons + Colors"}, {1, "levels", "Unlock Main Levels"},
-    {2, "hitboxes", "Show Hitboxes"}, {2, "no-shake", "No Camera Shake"},
-    {2, "status", "Cheat Indicator"},
-    {4, "cats", "Cats"}, {4, "no-snow", "Disable Snow"},
-};
-static constexpr char const* TABS[] = {"Player", "Bypass", "Visual", "Macro", "Menu"};
+struct Row { std::string text; bool active; std::function<void()> action; };
+static constexpr char const* TITLES[] = {"Player", "Bypass", "Visual", "Macro", "Menu"};
+
+static int saved(char const* key) { return Mod::get()->getSavedValue<int>(key); }
+static void cycle(char const* key, int count) {
+    Mod::get()->setSavedValue(key, (saved(key) + 1) % count);
+}
+static void flip(char const* key) { Mod::get()->setSavedValue(key, !on(key)); }
 
 class FateMenu : public Popup {
-    int m_tab = 0;
     std::vector<CCNode*> m_items;
+    std::vector<CCNode*> m_columns[5];
+    CCRect m_headers[5];
+    int m_drag = -1;
+    bool m_moved = false;
+    CCPoint m_last, m_start;
 
-    void label(std::string const& text, CCPoint pos, float width) {
-        auto l = CCLabelBMFont::create(text.c_str(), font().c_str());
-        l->setAnchorPoint({0.f, .5f});
-        l->limitLabelWidth(width, .5f, .1f);
-        l->setPosition(pos);
-        m_mainLayer->addChild(l, 1);
-        m_items.push_back(l);
-    }
-    void button(char const* text, CCPoint pos, std::function<void()> action) {
-        auto spr = ButtonSprite::create(text);
-        spr->setScale(.6f);
-        auto b = CCMenuItemExt::createSpriteExtra(spr, [action](auto) { action(); });
-        b->setPosition(pos);
-        m_buttonMenu->addChild(b);
-        m_items.push_back(b);
-    }
-    // Rebuild next frame so a button is never deleted inside its own click.
     void refresh() {
         queueInMainThread([self = Ref(this)] { self->build(); });
+    }
+    Row toggle(char const* name, char const* key) {
+        return {name, on(key), [key] { flip(key); }};
+    }
+    std::vector<Row> rows(int col) {
+        switch (col) {
+            case 0: return {toggle("Noclip", "noclip"), toggle("No Death Effect", "no-death-effect")};
+            case 1: return {toggle("Unlock Icons", "icons"), toggle("Unlock Main Levels", "levels")};
+            case 2: return {toggle("Show Hitboxes", "hitboxes"), toggle("No Camera Shake", "no-shake"),
+                            toggle("Cheat Indicator", "status")};
+            case 3: return {
+                {fmt::format("Inputs: {}", macro.size()), false, [] {}},
+                {"Record", recording, [] { macro.clear(); recording = true; playing = false; }},
+                {"Play", playing, [] { playing = true; recording = false; nextInput = 0; }},
+                {"Stop", false, [] { playing = recording = false; }},
+                {"Save", false, [] { macroSave(); }},
+                {"Load", false, [] { macroLoad(); }}};
+            default: return {
+                toggle("Cats", "cats"),
+                {"Snow", !on("no-snow"), [] { flip("no-snow"); }},
+                {fmt::format("Theme {}", saved("theme") + 1), false, [] { cycle("theme", 4); }},
+                {fmt::format("Font {}", saved("font") + 1), false, [] { cycle("font", 4); }},
+                {fmt::format("Size {}%", 100 - saved("size") * 10), false, [] { cycle("size", 3); }},
+                {fmt::format("Dim {}", saved("dim") + 1), false, [] { cycle("dim", 3); }},
+                {"Reset Layout", false, [] {
+                    for (int i = 0; i < 5; i++) {
+                        Mod::get()->setSavedValue(fmt::format("x{}", i), 0.f);
+                        Mod::get()->setSavedValue(fmt::format("y{}", i), 0.f);
+                        Mod::get()->setSavedValue(fmt::format("closed{}", i), false);
+                    }
+                }}};
+        }
+    }
+    CCNode* bar(std::string const& text, float w, float h, ccColor4B color) {
+        auto node = CCNode::create();
+        node->setContentSize({w, h});
+        auto back = CCLayerColor::create(color, w, h - .5f);
+        node->addChild(back);
+        auto l = CCLabelBMFont::create(text.c_str(), font().c_str());
+        l->limitLabelWidth(w - 8, h / 45.f, .05f);
+        l->setPosition({w / 2, h / 2});
+        node->addChild(l);
+        return node;
     }
     void build() {
         for (auto node : m_items) node->removeFromParent();
         m_items.clear();
+        auto win = m_size;
+        float s = std::min(1.f, win.width / 565.f) * (1.f - saved("size") * .1f);
+        float w = 106 * s, h = 18 * s;
 
         auto decor = CCNode::create();
         m_mainLayer->addChild(decor, -1);
         m_items.push_back(decor);
-        if (!on("no-snow")) decor->addChild(snow(m_size));
+        decor->addChild(gradient(win, 90 + saved("dim") * 70));
+        if (!on("no-snow")) decor->addChild(snow(win));
         if (on("cats")) {
-            for (int i = 0; i < 12; i++) {
+            for (int i = 0; i < 16; i++) {
                 auto c = cat();
-                c->setPosition({i < 6 ? 35.f + i * 70 : 35.f + (i - 6) * 70,
-                                i < 6 ? 22.f : 205.f});
+                c->setPosition({(i % 8 + .5f) * win.width / 8, i < 8 ? 25.f : 75.f});
                 c->runAction(CCRepeatForever::create(CCSequence::create(
                     CCRotateTo::create(.5f + i % 3 * .2f, 12),
                     CCRotateTo::create(.5f + i % 3 * .2f, -12), nullptr)));
@@ -146,62 +186,87 @@ class FateMenu : public Popup {
             }
         }
 
-        for (int t = 0; t < 5; t++)
-            button(TABS[t], {50.f + t * 80, 232.f}, [this, t] { m_tab = t; refresh(); });
+        auto t = theme().top;
+        ccColor4B accent{t.r, t.g, t.b, 255}, dark{30, 20, 40, 230};
+        for (int col = 0; col < 5; col++) {
+            auto& nodes = m_columns[col];
+            nodes.clear();
+            float x = 4 + col * (w + 4 * s) + Mod::get()->getSavedValue<float>(fmt::format("x{}", col));
+            float top = win.height - 6 + Mod::get()->getSavedValue<float>(fmt::format("y{}", col));
+            bool closed = Mod::get()->getSavedValue<bool>(fmt::format("closed{}", col));
 
-        float y = 180.f;
-        for (auto const& hack : HACKS) {
-            if (hack.tab != m_tab) continue;
-            char const* key = hack.key;
-            auto toggle = CCMenuItemExt::createTogglerWithStandardSprites(
-                .7f, [this, key](CCMenuItemToggler* t) {
-                    Mod::get()->setSavedValue(key, !t->isToggled());
-                    if (std::string_view(key) == "cats" || std::string_view(key) == "no-snow") refresh();
-                });
-            toggle->toggle(on(key));
-            toggle->setPosition({80.f, y});
-            m_buttonMenu->addChild(toggle);
-            m_items.push_back(toggle);
-            label(hack.name, {105.f, y}, 240.f);
-            y -= 32.f;
-        }
+            auto header = bar(TITLES[col], w, h, accent);
+            header->setPosition({x, top - h});
+            m_headers[col] = CCRect(x, top - h, w, h);
+            m_mainLayer->addChild(header, 1);
+            nodes.push_back(header);
 
-        if (m_tab == 0) {
-            label("Speed", {65.f, y}, 80.f);
-            auto input = TextInput::create(100.f, "1.0");
-            input->setCommonFilter(CommonFilter::Float);
-            input->setString(fmt::format("{}", speed()));
-            input->setCallback([](std::string const& text) {
-                float v = numFromString<float>(text).unwrapOr(1.f);
-                Mod::get()->setSavedValue("speed", std::isfinite(v) && v > 0 ? v : 1.f);
-            });
-            input->setPosition({200.f, y});
-            m_mainLayer->addChild(input, 1);
-            m_items.push_back(input);
-        }
-        if (m_tab == 3) {
-            label(fmt::format("{} inputs, {}", macro.size(),
-                recording ? "recording" : playing ? "playing" : "idle"), {105.f, 180.f}, 220.f);
-            button("Record", {110.f, 135.f}, [this] { macro.clear(); recording = true; playing = false; refresh(); });
-            button("Play", {210.f, 135.f}, [this] { playing = true; recording = false; nextInput = 0; refresh(); });
-            button("Stop", {310.f, 135.f}, [this] { playing = recording = false; refresh(); });
-            button("Save", {160.f, 90.f}, [] { macroSave(); });
-            button("Load", {260.f, 90.f}, [this] { macroLoad(); refresh(); });
-            label("Restart the level after Record or Play", {90.f, 55.f}, 240.f);
-        }
-        if (m_tab == 4) {
-            button("Change Font", {210.f, 100.f}, [this] {
-                Mod::get()->setSavedValue("font", (Mod::get()->getSavedValue<int>("font") + 1) % 4);
-                refresh();
-            });
-            label("Fate", {180.f, 60.f}, 120.f);
+            float y = top - h * 1.5f;
+            if (!closed) {
+                for (auto const& row : rows(col)) {
+                    y -= (nodes.size() == 1 ? 0 : h);
+                    auto action = row.action;
+                    auto item = CCMenuItemExt::createSpriteExtra(
+                        bar(row.text, w, h, row.active ? accent : dark),
+                        [this, action](auto) { action(); refresh(); });
+                    item->setPosition({x + w / 2, y});
+                    m_buttonMenu->addChild(item);
+                    nodes.push_back(item);
+                }
+                if (col == 0) {
+                    y -= h * 1.2f;
+                    auto input = TextInput::create(150.f, "Speed");
+                    input->setCommonFilter(CommonFilter::Float);
+                    input->setString(fmt::format("{}", speed()));
+                    input->setCallback([](std::string const& text) {
+                        float v = numFromString<float>(text).unwrapOr(1.f);
+                        Mod::get()->setSavedValue("speed", std::isfinite(v) && v > 0 ? v : 1.f);
+                    });
+                    input->setScale(w / 160.f);
+                    input->setPosition({x + w / 2, y});
+                    m_mainLayer->addChild(input, 1);
+                    nodes.push_back(input);
+                }
+            }
+            for (auto node : nodes) m_items.push_back(node);
         }
     }
+    // Drag a header to move its column, tap it to collapse.
+    bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
+        m_last = m_start = m_mainLayer->convertTouchToNodeSpace(touch);
+        m_drag = -1;
+        m_moved = false;
+        for (int i = 0; i < 5; i++)
+            if (m_headers[i].containsPoint(m_start)) m_drag = i;
+        return true;
+    }
+    void ccTouchMoved(CCTouch* touch, CCEvent*) override {
+        if (m_drag < 0) return;
+        auto pos = m_mainLayer->convertTouchToNodeSpace(touch);
+        auto delta = pos - m_last;
+        m_last = pos;
+        if (pos.getDistance(m_start) > 4) m_moved = true;
+        for (auto node : m_columns[m_drag]) node->setPosition(node->getPosition() + delta);
+    }
+    void ccTouchEnded(CCTouch*, CCEvent*) override {
+        if (m_drag < 0) return;
+        if (m_moved) {
+            auto kx = fmt::format("x{}", m_drag), ky = fmt::format("y{}", m_drag);
+            auto d = m_last - m_start;
+            Mod::get()->setSavedValue(kx, Mod::get()->getSavedValue<float>(kx) + d.x);
+            Mod::get()->setSavedValue(ky, Mod::get()->getSavedValue<float>(ky) + d.y);
+        } else {
+            auto key = fmt::format("closed{}", m_drag);
+            Mod::get()->setSavedValue(key, !Mod::get()->getSavedValue<bool>(key));
+        }
+        m_drag = -1;
+        refresh();
+    }
     bool init() override {
-        if (!Popup::init(420.f, 270.f)) return false;
-        this->setTitle("Fate");
+        auto win = CCDirector::get()->getWinSize();
+        if (!Popup::init(win.width, win.height)) return false;
         m_bgSprite->setVisible(false);
-        m_mainLayer->addChild(gradient(m_size, 245), -2);
+        m_closeBtn->setPosition({18.f, 18.f});
         build();
         return true;
     }
@@ -244,7 +309,6 @@ class $modify(MenuLayer) {
         auto bg = this->getChildByID("main-menu-bg");
         int z = bg ? bg->getZOrder() : -1;
         this->addChild(gradient(size, 150), z);
-        if (!on("no-snow")) this->addChild(snow(size), z);
         return true;
     }
 };
