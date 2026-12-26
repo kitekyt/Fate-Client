@@ -10,7 +10,7 @@
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <Geode/modify/LevelPage.hpp>
-#include <fstream>
+#include <sstream>
 
 using namespace geode::prelude;
 
@@ -37,13 +37,14 @@ static void macroReset(int tick) {
     if (recording) std::erase_if(macro, [tick](Input const& i) { return i.tick >= tick; });
 }
 static void macroSave() {
-    std::ofstream file(Mod::get()->getSaveDir() / "macro.txt");
-    for (auto& i : macro) file << i.tick << ' ' << i.down << ' ' << i.button << ' ' << i.p1 << '\n';
+    std::ostringstream out;
+    for (auto& i : macro) out << i.tick << ' ' << i.down << ' ' << i.button << ' ' << i.p1 << '\n';
+    Mod::get()->setSavedValue("macro", out.str());
 }
 static void macroLoad() {
-    std::ifstream file(Mod::get()->getSaveDir() / "macro.txt");
+    std::istringstream in(Mod::get()->getSavedValue<std::string>("macro"));
     macro.clear();
-    for (Input i; file >> i.tick >> i.down >> i.button >> i.p1;) macro.push_back(i);
+    for (Input i; in >> i.tick >> i.down >> i.button >> i.p1;) macro.push_back(i);
 }
 static bool cheating() {
     return on("noclip") || on("hitboxes") || playing || speed() != 1.f;
